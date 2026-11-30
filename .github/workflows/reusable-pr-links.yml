@@ -1,10 +1,9 @@
 name: PR Links
 
 # Reusable: fails a pull request whose title, description, commit messages or
-# comments link to the session, conversation or project thread of an AI agent
-# (such as claude.ai/code/session_...), or name a person by a name listed in
-# the FORBIDDEN_NAMES secret (people appear only by their GitHub username).
-# Other links pass. The job keeps its name, github-links-only, which rulesets
+# comments link to the session, conversation or project thread of an AI agent,
+# or name a person by a name listed in the FORBIDDEN_NAMES secret (people
+# appear only by their GitHub username). Other links pass. The job keeps its name, github-links-only, which rulesets
 # require as a check.
 on:
   workflow_call:
