@@ -1,9 +1,11 @@
 name: PR Links
 
 # Reusable: fails a pull request whose title, description, commit messages or
-# comments link anywhere but GitHub and the owner's GitHub Pages site, or name
-# a person by a name listed in the FORBIDDEN_NAMES secret (people appear only
-# by their GitHub username).
+# comments link to the session, conversation or project thread of an AI agent
+# (such as claude.ai/code/session_...), or name a person by a name listed in
+# the FORBIDDEN_NAMES secret (people appear only by their GitHub username).
+# Other links pass. The job keeps its name, github-links-only, which rulesets
+# require as a check.
 on:
   workflow_call:
     inputs:
@@ -32,7 +34,7 @@ jobs:
       (github.event_name != 'issue_comment' || github.event.issue.pull_request)
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     steps:
-      - name: Check PR title, description, commit messages and comments link only to GitHub
+      - name: Check PR title, description, commit messages and comments link to no AI session
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -44,24 +46,33 @@ jobs:
             const body = pr.body || '';
             // What GitHub turns into a link: a URL with a scheme, or one starting with www.
             const link = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>()[\]"'`]+/gi;
-            const host = (url) => {
+            // The pages of one session, conversation or project thread of an AI
+            // agent: a link to them shares the work behind a change. Links to the
+            // products themselves pass.
+            const sessions = [
+              [/^(?:www\.)?claude\.ai$/, /^\/(?:code\/(?:session_|project\/|artifact\/)|chat\/|project\/|share\/|artifact\/|public\/artifacts\/)/],
+              [/^(?:www\.)?(?:chatgpt\.com|chat\.openai\.com)$/, /^\/(?:c|share|g\/[^/]+\/c)\//],
+              [/^gemini\.google\.com$/, /^\/(?:app|share|gem)\//],
+              [/^g\.co$/, /^\/gemini\/share\//],
+              [/^copilot\.microsoft\.com$/, /^\/(?:chats|shares)\//],
+              [/^github\.com$/, /^\/copilot\/(?:c|share)\//]
+            ];
+            const isSession = (url) => {
+              let u;
               try {
-                return new URL(/^www\./i.test(url) ? `https://${url}` : url).hostname.toLowerCase();
+                u = new URL(/^www\./i.test(url) ? `https://${url}` : url);
               } catch {
-                return '';
+                return false;
               }
+              const h = u.hostname.toLowerCase();
+              return sessions.some(([hosts, paths]) => hosts.test(h) && paths.test(u.pathname));
             };
-            // The owner's GitHub Pages site, for demos and docs.
-            const pages = `${context.repo.owner.toLowerCase()}.github.io`;
-            const onGitHub = (h) =>
-              h === 'github.com' || h.endsWith('.github.com') || h.endsWith('.githubusercontent.com') ||
-              h === pages;
 
-            const linksOutside = (text, where) =>
+            const sessionLinks = (text, where) =>
               text.split(/\r?\n/).flatMap((line, i) =>
                 [...line.matchAll(link)]
                   .map(m => m[0])
-                  .filter(url => !onGitHub(host(url)))
+                  .filter(isSession)
                   .map(url => `${where}, line ${i + 1}: ${url}`));
 
             const everyPage = (list, params) => github.paginate(list, { ...context.repo, ...params, per_page: 100 });
@@ -71,18 +82,18 @@ jobs:
             const reviews = await everyPage(github.rest.pulls.listReviews, { pull_number });
             const reviewComments = await everyPage(github.rest.pulls.listReviewComments, { pull_number });
             const hits = [
-              ...linksOutside(pr.title, 'title'),
-              ...linksOutside(body, 'description'),
-              ...commits.flatMap(c => linksOutside(c.commit.message, `commit ${c.sha.slice(0, 7)}`)),
-              ...comments.flatMap(c => linksOutside(c.body || '', `comment ${c.html_url}`)),
-              ...reviews.flatMap(r => linksOutside(r.body || '', `review ${r.html_url}`)),
-              ...reviewComments.flatMap(c => linksOutside(c.body || '', `review comment ${c.html_url}`))
+              ...sessionLinks(pr.title, 'title'),
+              ...sessionLinks(body, 'description'),
+              ...commits.flatMap(c => sessionLinks(c.commit.message, `commit ${c.sha.slice(0, 7)}`)),
+              ...comments.flatMap(c => sessionLinks(c.body || '', `comment ${c.html_url}`)),
+              ...reviews.flatMap(r => sessionLinks(r.body || '', `review ${r.html_url}`)),
+              ...reviewComments.flatMap(c => sessionLinks(c.body || '', `review comment ${c.html_url}`))
             ];
 
             if (hits.length > 0) {
-              core.setFailed(`PR links outside GitHub; edit the title, description or comment, or reword the commits and the check re-runs:\n${hits.join('\n')}`);
+              core.setFailed(`PR links to an AI session; edit the title, description or comment, or reword the commits and the check re-runs:\n${hits.join('\n')}`);
             } else {
-              console.log(`PR title, description, ${commits.length} commit message(s), ${comments.length} comment(s), ${reviews.length} review(s) and ${reviewComments.length} review comment(s) link only to GitHub.`);
+              console.log(`PR title, description, ${commits.length} commit message(s), ${comments.length} comment(s), ${reviews.length} review(s) and ${reviewComments.length} review comment(s) link to no AI session.`);
             }
 
   no-real-names:

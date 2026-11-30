@@ -38,7 +38,7 @@ GitHub → **New repository** → *Repository template* `Programmer-Den/repo-bas
 | Workflow | Checks |
 |---|---|
 | `reusable-checks.yml` | gitleaks over the commits of the PR or push, and no links to AI sites in tracked files |
-| `reusable-pr-links.yml` | Title, description, commit messages, comments and reviews link only to GitHub and the owner's GitHub Pages site, and contain no name from the `FORBIDDEN_NAMES` secret (also commit authors) |
+| `reusable-pr-links.yml` | Title, description, commit messages, comments and reviews link to no AI agent's session, conversation or project thread, and contain no name from the `FORBIDDEN_NAMES` secret (also commit authors) |
 | `reusable-pr-template-validation.yml` | The description has the template's sections and the PR has a label of every type |
 | `reusable-labels.yml` | Syncs the repository's labels with `.github/labels.json`, renames through `previous` |
 | `reusable-issue-labels.yml` | Adds the Area label from the issue form and files the issue into its Projects as Todo |
