@@ -17,10 +17,12 @@ on:
   pull_request_review_comment:
     types: [created, edited]
 
+# pull-requests: write lets the check remove the agent footer from the
+# description before it checks it.
 permissions:
   contents: read
   issues: read
-  pull-requests: read
+  pull-requests: write
 
 jobs:
   pr-links:
