@@ -130,7 +130,10 @@ jobs:
 
   no-real-names:
     # The names live in a secret, so the list itself is never published. Fork
-    # and Dependabot PRs get no secrets; for them the check says so and passes.
+    # PRs are never checked: a comment on one starts a run that does get the
+    # secrets, and its public result would show whether a guessed name is
+    # listed. Dependabot's own runs get no secrets; for both the check says so
+    # and passes.
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     steps:
@@ -140,15 +143,22 @@ jobs:
           FORBIDDEN_NAMES: ${{ secrets.FORBIDDEN_NAMES }}
         with:
           script: |
+            // The texts are read as data from the API; they never reach a shell.
+            const pull_number = (context.payload.pull_request ?? context.payload.issue).number;
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number });
+            // A fork's author controls its texts and every result is public, so
+            // checking them would let anyone test guessed names against the list.
+            // A deleted fork has no head repository and counts as a fork.
+            if (pr.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
+              core.notice('Fork PR: names are not checked.');
+              return;
+            }
             const names = (process.env.FORBIDDEN_NAMES || '')
               .split(/\r?\n/).map(n => n.trim().toLowerCase()).filter(Boolean);
             if (names.length === 0) {
               core.notice('FORBIDDEN_NAMES is not set or not available to this run; names are not checked.');
               return;
             }
-            // The texts are read as data from the API; they never reach a shell.
-            const pull_number = (context.payload.pull_request ?? context.payload.issue).number;
-            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number });
             const everyPage = (list, params) => github.paginate(list, { ...context.repo, ...params, per_page: 100 });
             const commits = await everyPage(github.rest.pulls.listCommits, { pull_number });
             const comments = await everyPage(github.rest.issues.listComments, { issue_number: pull_number });
