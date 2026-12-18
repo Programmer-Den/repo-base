@@ -2,6 +2,9 @@ name: PR Template Validation
 
 # Reusable: the pull request description has the sections of the PR template,
 # and the pull request has a label of every required type (.github/labels.json).
+# The types come from the pull request's own .github/labels.json, so a pull
+# request that adds a label can carry it (the caller grants contents: read);
+# without that file, from the repository's labels.
 on:
   workflow_call:
     inputs:
@@ -22,6 +25,10 @@ on:
         default: |
           Change
           Area
+      only-listed-labels:
+        description: Fail on a label that is not in the pull request's .github/labels.json
+        type: boolean
+        default: false
 
 permissions:
   issues: read
@@ -40,6 +47,7 @@ jobs:
         env:
           REQUIRED_SECTIONS: ${{ inputs.required-sections }}
           REQUIRED_LABEL_TYPES: ${{ inputs.required-label-types }}
+          ONLY_LISTED_LABELS: ${{ inputs.only-listed-labels }}
         with:
           script: |
             // The PR is fetched fresh, as a re-run of an older run would otherwise
@@ -78,7 +86,15 @@ jobs:
             // at least one label of every required type; Priority and Status
             // are optional.
             const labelType = (label) => (label.description || '').trim().split(/[\s:]/)[0];
-            const repoLabels = await github.paginate(github.rest.issues.listLabelsForRepo, {
+            // The PR's own labels.json; reading it needs contents: read from the caller.
+            let listed = null;
+            try {
+              const { data } = await github.rest.repos.getContent({ ...context.repo, path: '.github/labels.json', ref: pr.head.sha });
+              listed = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+            } catch (e) {
+              console.log(`No .github/labels.json read from the PR (${e.status || e.message}); using the repository's labels.`);
+            }
+            const repoLabels = listed || await github.paginate(github.rest.issues.listLabelsForRepo, {
               ...context.repo,
               per_page: 100
             });
@@ -88,12 +104,19 @@ jobs:
               if (type) types.set(type, [...(types.get(type) || []), label.name]);
             }
             const prLabels = new Set(pr.labels.map(label => label.name));
+            if (process.env.ONLY_LISTED_LABELS === 'true' && listed) {
+              const known = new Set(listed.map(label => label.name));
+              const unknown = [...prLabels].filter(name => !known.has(name));
+              if (unknown.length > 0) {
+                problems.push(`PR has labels that are not in .github/labels.json: ${unknown.join(', ')}. Remove them, or add them to that file in this PR.`);
+              }
+            }
             const requiredTypes = process.env.REQUIRED_LABEL_TYPES
               .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
             for (const type of requiredTypes) {
               const names = types.get(type) || [];
               if (names.length === 0) {
-                problems.push(`The repository has no "${type}" labels yet. Run the Labels workflow on main to create them from .github/labels.json.`);
+                problems.push(`There are no "${type}" labels in .github/labels.json or the repository.`);
               } else if (!names.some(name => prLabels.has(name))) {
                 problems.push(`PR has no "${type}" label. Add one of: ${names.join(', ')}.`);
               }

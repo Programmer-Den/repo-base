@@ -1,15 +1,18 @@
 name: Issue labels
 
-# Reusable: adds the Area label to issues filed through the forms in
-# .github/ISSUE_TEMPLATE, from the answer to their Area dropdown, and removes
-# any other Area label. The forms set the Change label themselves. The
-# dropdown's options are the names of the Area labels in .github/labels.json;
-# any other answer, such as "not sure", adds nothing.
+# Reusable: adds the Area label (or the group named by label-group, such as
+# Game) to issues filed through the forms in .github/ISSUE_TEMPLATE, from the
+# answer to their dropdown of that name, and removes any other label of the
+# group. The forms set the Change label themselves. The dropdown's options are
+# the names of the group's labels in .github/labels.json, or the keys of the
+# options input when they read differently; any other answer, such as
+# "not sure", adds nothing.
 # Then, with PROJECTS_TOKEN (a classic token with only the "project" scope), it
 # adds the issue to the Projects of .github/projects.json that have no label or
 # its Area label, with the status Todo: the Projects' built-in Auto-add misses
 # labels added by this workflow's own token. Every issue goes to the Projects
-# without a label, also without an area.
+# without a label, also without an area, and leaves the Projects of the
+# group's other labels, left from an earlier answer.
 on:
   workflow_call:
     inputs:
@@ -21,6 +24,14 @@ on:
         description: Issue number, for a run by hand
         type: string
         default: ''
+      label-group:
+        description: The label group the dropdown picks from, the first word of the labels' descriptions
+        type: string
+        default: Area
+      options:
+        description: "The dropdown's options that are not label names, as JSON, such as '{\"Hub page\": \"hub\"}'"
+        type: string
+        default: '{}'
     secrets:
       PROJECTS_TOKEN:
         description: A classic token with only the "project" scope
@@ -48,18 +59,25 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           ISSUE: ${{ inputs.issue }}
+          GROUP: ${{ inputs.label-group }}
+          OPTIONS: ${{ inputs.options }}
         with:
           script: |
+            const group = process.env.GROUP;
+            const options = JSON.parse(process.env.OPTIONS);
             const labels = JSON.parse(require('fs').readFileSync('.github/labels.json', 'utf8'));
             const areas = new Set(labels
-              .filter(l => (l.description || '').trim().split(/[\s:]/)[0] === 'Area')
+              .filter(l => (l.description || '').trim().split(/[\s:]/)[0] === group)
               .map(l => l.name));
             // The body is read as data from the event; it never reaches a shell.
             const issue = context.payload.issue
               || (await github.rest.issues.get({ ...context.repo, issue_number: Number(process.env.ISSUE) })).data;
-            const match = /^### Area\s*\r?\n\s*\r?\n(.+)$/m.exec(issue.body || '');
+            const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const match = new RegExp(`^### ${escape(group)}\\s*\\r?\\n\\s*\\r?\\n(.+)$`, 'm').exec(issue.body || '');
             const answer = match && match[1].trim();
-            const label = areas.has(answer) ? answer : '';
+            // Own keys only, so an answer like `constructor` picks nothing.
+            const named = answer && Object.hasOwn(options, answer) ? options[answer] : answer;
+            const label = areas.has(named) ? named : '';
             core.setOutput('label', label);
             core.setOutput('node_id', issue.node_id);
             core.setOutput('number', issue.number);
@@ -69,7 +87,12 @@ jobs:
             }
             const stale = issue.labels.map(l => l.name).filter(n => areas.has(n) && n !== label);
             for (const name of stale) {
-              await github.rest.issues.removeLabel({ ...context.repo, issue_number: issue.number, name });
+              // A re-run replays the old payload, so the label may already be gone.
+              try {
+                await github.rest.issues.removeLabel({ ...context.repo, issue_number: issue.number, name });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
             }
             await github.rest.issues.addLabels({ ...context.repo, issue_number: issue.number, labels: [label] });
             console.log(`Labelled #${issue.number} with ${label}`);
@@ -86,6 +109,8 @@ jobs:
             const wanted = JSON.parse(require('fs').readFileSync('.github/projects.json', 'utf8'));
             const titles = new Set(wanted.filter(p => p.label === null || p.label === process.env.LABEL).map(p => p.title));
             const issue = { node_id: process.env.NODE_ID, number: process.env.NUMBER };
+            // The Projects of the group's other labels, worked out afresh so a re-run or a run by hand cleans up too.
+            const staleTitles = new Set(wanted.filter(p => p.label !== null && p.label !== process.env.LABEL).map(p => p.title));
 
             const { user } = await github.graphql(`
               query($owner: String!) {
@@ -131,4 +156,22 @@ jobs:
                     value: { singleSelectOptionId: $optionId }
                   }) { projectV2Item { id } }
                 }`, { projectId: project.id, itemId: item.id, fieldId: project.field.id, optionId: todo.id });
+            }
+
+            // Take the issue off the Projects of the group's other labels, since their built-in workflows never remove it.
+            const staleIds = new Set(user.projectsV2.nodes.filter(p => staleTitles.has(p.title)).map(p => p.id));
+            if (staleIds.size) {
+              const { node } = await github.graphql(`
+                query($id: ID!) {
+                  node(id: $id) {
+                    ... on Issue { projectItems(first: 50, includeArchived: true) { nodes { id project { id title } } } }
+                  }
+                }`, { id: issue.node_id });
+              for (const item of node.projectItems.nodes.filter(i => staleIds.has(i.project.id))) {
+                await github.graphql(`
+                  mutation($projectId: ID!, $itemId: ID!) {
+                    deleteProjectV2Item(input: { projectId: $projectId, itemId: $itemId }) { deletedItemId }
+                  }`, { projectId: item.project.id, itemId: item.id });
+                console.log(`Removed #${issue.number} from ${item.project.title}`);
+              }
             }
