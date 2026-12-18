@@ -40,11 +40,21 @@ jobs:
           script: |
             const wanted = JSON.parse(require('fs').readFileSync('.github/projects.json', 'utf8'));
             const { owner, repo } = context.repo;
-            const { user, repository } = await github.graphql(`
-              query($owner: String!, $repo: String!) {
+            const { user } = await github.graphql(`
+              query($owner: String!) {
                 user: repositoryOwner(login: $owner) { id ... on ProjectV2Owner { projectsV2(first: 100) { nodes { title } } } }
-                repository(owner: $owner, name: $repo) { id }
-              }`, { owner, repo });
+              }`, { owner });
+            // A token with only the "project" scope cannot see a private repo, so a missing
+            // repo is not an error: the Projects are still created and linked by hand.
+            let repository = null;
+            try {
+              ({ repository } = await github.graphql(`
+                query($owner: String!, $repo: String!) {
+                  repository(owner: $owner, name: $repo) { id }
+                }`, { owner, repo }));
+            } catch (error) {
+              core.warning(`Repo not visible to PROJECTS_TOKEN, Projects will not be linked: ${error.message}`);
+            }
             const existing = new Set(user.projectsV2.nodes.map(p => p.title));
 
             let summary = '';
@@ -63,6 +73,7 @@ jobs:
                 }`, { projectId: id, shortDescription: p.shortDescription, readme: p.readme });
               let linked = 'linked to the repo';
               try {
+                if (!repository) throw new Error('repo not visible to the token');
                 await github.graphql(`
                   mutation($projectId: ID!, $repositoryId: ID!) {
                     linkProjectV2ToRepository(input: { projectId: $projectId, repositoryId: $repositoryId }) { repository { id } }
