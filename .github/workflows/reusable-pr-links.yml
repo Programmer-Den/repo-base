@@ -53,7 +53,7 @@ jobs:
             // A "---" line followed by the footer line, at the very end; it may
             // have been appended more than once.
             // The project attribution (an HTML comment and a "Requested by ... project
-            // thread" line linking to claude.ai) that agent tools put at the top.
+            // thread" line linking to the agent's site) that agent tools put at the top.
             const attribution = [
               /^[ \t]*<!--[ \t]*claude-projects-attribution:[\s\S]*?-->[ \t]*(?:\r?\n|$)/gm,
               /^[ \t]*_?Requested by\b.*\]\(https?:\/\/(?:[\w-]+\.)*claude\.(?:ai|com)\/[^)\s]*\)_?[ \t]*(?:\r?\n|$)/gm
